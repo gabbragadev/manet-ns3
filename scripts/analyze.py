@@ -34,7 +34,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter, NullFormatter
+from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 import numpy as np
 import pandas as pd
 
@@ -335,6 +335,7 @@ def base_only(df: pd.DataFrame, args) -> pd.DataFrame:
 def plain_log_axis(ax) -> None:
     """Eixo y em escala log com rotulos comuns (1, 2, 5, 10...) em vez de potencias."""
     ax.set_yscale("log")
+    ax.yaxis.set_major_locator(FixedLocator([0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500]))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.yaxis.set_minor_formatter(NullFormatter())
 

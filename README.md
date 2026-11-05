@@ -525,14 +525,14 @@ O que os dados mostram:
 - **Não há ruptura brusca.** Nos proativos a queda é mais rápida até 10 m/s (2 a 3,6 p.p.
   por m/s) e mais lenta entre 10 e 20 m/s (cerca de 1,5 p.p. por m/s).
 - **A média do atraso cresce, a mediana não.** A média do AODV vai de 8,2 para 24,5 ms e a
-  do OLSR de 6,5 para 20,0 ms, mas a mediana fica entre 1,5 e 3 ms em todos os casos. A
+  do OLSR de 6,5 para 20,0 ms, mas no experimento-base a mediana fica entre 1,5 e 3 ms. A
   média é puxada pelos pacotes que esperam numa fila enquanto o protocolo procura outra
   rota (seção 8.7). Isso explica a variação grande da média e do jitter entre execuções.
 - **Dados de apoio:** o tráfego de controle do AODV quase dobra de 1 para 20 m/s (11,4 para
   22,0 kbps), enquanto o de OLSR e DSDV cresce pouco (11,7 para 15,2 e 12,5 para 13,8 kbps).
-  Os pacotes que OLSR e DSDV entregam a 20 m/s percorrem menos saltos (1,42 e 1,29, contra
-  1,70 no AODV). Isso é compatível com o AODV refazendo rotas assim que elas quebram e com
-  os proativos usando rotas velhas até a próxima atualização periódica.
+  Isso é compatível com o AODV refazendo rotas assim que elas quebram e com os proativos
+  usando rotas velhas até a próxima atualização periódica. (A contagem de saltos não entra
+  nessa comparação; ver limitações.)
 
 **Condição escolhida para o comparativo agregado (figura 5): 20 m/s.** É o nível de maior
 mobilidade e onde a diferença entre os protocolos é maior em relação à variação entre
@@ -643,6 +643,13 @@ O que os dados mostram:
   desvanecimento nem obstáculos.
 - O Random Waypoint concentra os nós no centro da área ao longo do tempo, e esse efeito
   cresce com a velocidade.
+- A coluna `avgHops` (e a figura `apoio_saltos_x_velocidade`) superestima os saltos do
+  AODV e do DSDV: quando o pacote espera rota na fila desses protocolos, o reenvio sai pelo
+  encaminhamento IP e o FlowMonitor conta um encaminhamento a mais na própria origem. O
+  OLSR não tem fila e não é afetado. Por isso os saltos não são usados para comparar
+  protocolos.
+- O tráfego de controle é contado nos 120 s de simulação, incluindo os 20 s de aquecimento,
+  e dividido por 120 s; a vazão usa só a janela de tráfego (90 s).
 - Os resultados valem para os parâmetros padrão dos protocolos no ns-3.48 e para este
   cenário. Não sustentam afirmações gerais do tipo "o protocolo X é o melhor".
 

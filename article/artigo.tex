@@ -41,8 +41,8 @@
   This paper evaluates how node mobility affects AODV, OLSR and DSDV in an ns-3 MANET
   (20 Random Waypoint nodes, 1 to 20\,m/s, ten replications), plus node count and pause
   time. At 20\,m/s AODV delivers 87.5\% of the packets, against 59.6\% (OLSR) and 57.9\%
-  (DSDV); longer pauses and denser networks narrow this gap. The median delay stays below
-  3\,ms; the mean grows because of a few packets waiting for a new route.
+  (DSDV); longer pauses and denser networks narrow this gap. The baseline median delay is
+  below 3\,ms; the mean grows because of a few packets waiting for a new route.
 \end{abstract}
 
 \begin{resumo}
@@ -51,8 +51,8 @@
   20\,m/s, dez repetições por configuração e duas variáveis adicionais: quantidade de nós e
   tempo de pausa. A 1\,m/s os três protocolos entregam cerca de 96\% dos pacotes. A
   20\,m/s o AODV entrega 87,5\%, enquanto OLSR e DSDV caem para 59,6\% e 57,9\%. Pausas
-  longas e redes densas reduzem essa distância. O atraso típico (mediana) fica abaixo de
-  3\,ms; a média cresce por causa de poucos pacotes que esperam uma nova rota.
+  longas e redes densas reduzem essa distância. No cenário-base, a mediana do atraso fica
+  abaixo de 3\,ms; a média cresce com poucos pacotes que esperam rota.
 
   \noindent\textbf{Palavras-chave:} MANET, mobilidade, roteamento, AODV, OLSR, DSDV, ns-3.
 \end{resumo}
@@ -169,9 +169,7 @@ do ns-3 usa o aviso de falha da camada de enlace e refaz a rota em seguida. O OL
 um vizinho só após 6\,s sem HELLO; o DSDV anuncia tabelas a cada 15\,s. A 20\,m/s
 um nó atravessa os 197\,m de alcance em cerca de 10\,s, tempo da ordem desses
 temporizadores, e os proativos usam rotas que já não existem. O controle do AODV quase
-dobra de 1 para 20\,m/s (11,4 para 22,0\,kbps), enquanto o de OLSR e DSDV cresce pouco; e
-os pacotes que OLSR e DSDV entregam a 20\,m/s percorrem menos saltos (1,42 e 1,29, contra
-1,70 no AODV), sinal de que as rotas longas são as que falham. O resultado
+dobra de 1 para 20\,m/s (11,4 para 22,0\,kbps), enquanto o de OLSR e DSDV cresce pouco. O resultado
 concorda com \cite{broch1998,johansson1999}.
 
 \begin{figure}[ht]
@@ -183,13 +181,12 @@ Direita: média e mediana do atraso (escala logarítmica)}
 \end{figure}
 
 \textbf{Atraso e jitter.} A média do atraso cresce com a velocidade (AODV de 8,2 para
-24,5\,ms; OLSR de 6,5 para 20,0\,ms), mas a mediana fica entre 1,5 e 3\,ms em todos os
-casos (Figura~\ref{fig:pareado}, à direita). A média é puxada por poucos pacotes que
+24,5\,ms; OLSR de 6,5 para 20,0\,ms), mas no experimento-base a mediana fica entre 1,5 e
+3\,ms (Figura~\ref{fig:pareado}, à direita). A média é puxada por poucos pacotes que
 esperam numa fila enquanto o protocolo procura outra rota: com 10 nós a 20\,m/s, o AODV
 tem atraso médio de 99,5 $\pm$ 40,2\,ms e mediana de 1,5\,ms. Essa cauda explica a grande
 variação da média e do jitter (de 2,8\,ms a 1\,m/s para 5 a 8\,ms a 20\,m/s, com
-intervalos sobrepostos). Assim, a mobilidade é clara em PDR e throughput, aparece na cauda
-do atraso e não muda o atraso típico.
+intervalos largos).
 
 A Figura~\ref{fig:comparativo} compara os protocolos a 20\,m/s, onde mais se separam.
 
