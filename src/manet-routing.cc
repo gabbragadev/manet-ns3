@@ -1,20 +1,19 @@
 /*
  * manet-routing.cc
  *
- * Avaliacao de mobilidade e roteamento em uma MANET no ns-3.
- * Trabalho final de Redes Moveis, Engenharia de Software, IFG Campus Inhumas, 2026/2.
+ * simulação de manet no ns-3 pra comparar aodv, olsr e dsdv.
+ * trabalho final de redes móveis, engenharia de software, ifg inhumas, 2026/2.
  *
- * Um unico programa cobre os tres protocolos (AODV, OLSR e DSDV). Tudo que varia
- * entre execucoes e argumento de linha de comando, entao o lote completo roda
- * sem editar nem recompilar o codigo.
+ * é um programa só pros três protocolos. tudo que muda entre uma execução e outra
+ * entra pela linha de comando, então não precisa mexer no código nem recompilar.
  *
- * Etapas (mesma ordem dos slides da disciplina):
- *   1. ler parametros            5. instalar pilha IP + roteamento
- *   2. criar nos                 6. criar trafego UDP
- *   3. configurar mobilidade     7. instalar FlowMonitor
- *   4. configurar Wi-Fi Ad Hoc   8. executar e exportar CSV
+ * etapas (na mesma ordem dos slides da matéria):
+ *   1. parâmetros               5. pilha ip e roteamento
+ *   2. nós                      6. tráfego udp
+ *   3. mobilidade               7. flowmonitor
+ *   4. wi-fi ad hoc             8. roda e gera o csv
  *
- * Exemplo:
+ * exemplo:
  *   ./ns3 run "scratch/manet-routing --protocol=AODV --speed=10 --run=3 --simTime=120"
  */
 
@@ -45,16 +44,15 @@ NS_LOG_COMPONENT_DEFINE("ManetRouting");
 namespace
 {
 
-// Porta UDP do primeiro fluxo de dados. O fluxo i usa a porta DATA_PORT_BASE + i,
-// o que permite identificar cada fluxo no FlowMonitor sem ambiguidade.
+// porta do primeiro fluxo. o fluxo i usa 9000 + i, assim dá pra saber quem é quem no flowmonitor.
 const uint16_t DATA_PORT_BASE = 9000;
 
-// Pacotes gerados pela aplicacao em cada fluxo (contados na origem, antes do socket).
+// quantos pacotes a aplicação gerou em cada fluxo (contado na origem).
 std::vector<uint64_t> g_appTxPackets;
 
 /**
- * Callback do trace "Tx" do UdpClient. O trace dispara para todo pacote gerado,
- * inclusive quando o socket recusa o envio por falta de rota.
+ * chamada toda vez que o udpclient gera um pacote, até quando não tem rota.
+ * esse número é o denominador do pdr.
  */
 void
 AppTxTrace(uint32_t flowIndex, Ptr<const Packet> /* packet */)
@@ -62,14 +60,13 @@ AppTxTrace(uint32_t flowIndex, Ptr<const Packet> /* packet */)
     g_appTxPackets[flowIndex]++;
 }
 
-// Mensagens de controle do roteamento transmitidas por todos os nos da rede.
+// mensagens de controle do roteamento enviadas por todos os nós.
 uint64_t g_ctrlTxPackets = 0;
 uint64_t g_ctrlTxBytes = 0;
 
 /**
- * Callback do trace "Tx" do Ipv4L3Protocol, que dispara para todo pacote IP entregue
- * a interface Wi-Fi. Conta os pacotes UDP destinados a porta do protocolo de roteamento.
- * O FlowMonitor nao serve para isso porque ignora pacotes em broadcast.
+ * chamada pra todo pacote ip que sai de um nó. se for udp na porta do protocolo,
+ * conta como controle. o flowmonitor não serve aqui porque ignora broadcast.
  */
 void
 Ipv4TxTrace(uint16_t controlPort,
@@ -89,11 +86,11 @@ Ipv4TxTrace(uint16_t controlPort,
     if (udp.GetDestinationPort() == controlPort)
     {
         g_ctrlTxPackets++;
-        g_ctrlTxBytes += packet->GetSize(); // inclui cabecalhos IP e UDP
+        g_ctrlTxBytes += packet->GetSize(); // já conta os cabeçalhos ip e udp
     }
 }
 
-/** Grava a posicao de todos os nos e reagenda a si mesma. */
+/** grava a posição de todos os nós e se reagenda. só serve pra conferir a mobilidade. */
 void
 LogPositions(Ptr<OutputStreamWrapper> stream, NodeContainer nodes, Time interval)
 {
@@ -107,14 +104,14 @@ LogPositions(Ptr<OutputStreamWrapper> stream, NodeContainer nodes, Time interval
     Simulator::Schedule(interval, &LogPositions, stream, nodes, interval);
 }
 
-/** Estatisticas acumuladas de um fluxo de dados. */
+/** a "ficha" de cada fluxo, com tudo que a gente soma no final. */
 struct FlowResult
 {
     uint32_t srcNode{0};
     uint32_t dstNode{0};
     uint16_t dstPort{0};
-    uint64_t appTxPackets{0}; // gerados pela aplicacao
-    uint64_t ipTxPackets{0};  // vistos pelo FlowMonitor na camada IP da origem
+    uint64_t appTxPackets{0}; // gerados pela aplicação
+    uint64_t ipTxPackets{0};  // os que o flowmonitor viu sair na camada ip
     uint64_t rxPackets{0};
     uint64_t rxBytes{0};
     uint64_t timesForwarded{0};
@@ -122,15 +119,15 @@ struct FlowResult
     double jitterSumS{0.0};
     double timeFirstTxS{std::numeric_limits<double>::quiet_NaN()};
     double timeLastRxS{std::numeric_limits<double>::quiet_NaN()};
-    std::map<uint64_t, uint64_t> delayBins; // histograma do atraso: bin -> pacotes
+    std::map<uint64_t, uint64_t> delayBins; // histograma do atraso: faixa -> pacotes
 };
 
-// Largura dos bins do histograma de atraso do FlowMonitor (s).
+// tamanho de cada faixa do histograma de atraso: 0,1 ms.
 const double DELAY_BIN_WIDTH = 0.0001;
 
 /**
- * Percentil (0 a 1) de um histograma de atraso, em ms, pelo ponto medio do bin.
- * Devolve NaN quando o histograma esta vazio.
+ * pega o percentil q (0,5 = mediana, 0,95 = p95) do histograma, em ms.
+ * vai somando as faixas até passar de q do total. se tiver vazio, devolve nan.
  */
 double
 DelayPercentileMs(const std::map<uint64_t, uint64_t>& bins, double q)
@@ -163,29 +160,30 @@ int
 main(int argc, char* argv[])
 {
     // ------------------------------------------------------------------
-    // 1. Parametros
+    // 1. parâmetros
     // ------------------------------------------------------------------
-    std::string protocol = "AODV"; // AODV | OLSR | DSDV
-    double speed = 10.0;           // m/s, velocidade constante dos nos
-    uint32_t run = 1;              // repeticao independente (RngRun)
-    uint32_t seed = 12345;         // seed mestre, fixa
+    std::string protocol = "AODV"; // aodv, olsr ou dsdv
+    double speed = 10.0;           // m/s, velocidade fixa dos nós
+    uint32_t run = 1;              // número da repetição
+    uint32_t seed = 12345;         // seed fixa
     double simTime = 120.0;        // s
     uint32_t nNodes = 20;
     uint32_t nFlows = 4;
-    double areaSide = 500.0;  // m, area quadrada areaSide x areaSide
-    double pause = 0.0;       // s, tempo de pausa do Random Waypoint
-    uint32_t pktSize = 1024;  // bytes de carga UDP
-    double packetRate = 20.0; // pacotes/s por fluxo
-    double txPower = 4.0;     // dBm, alcance de aproximadamente 197 m (ver README)
-    double appStart = 20.0;   // s, inicio do trafego (aquecimento antes disso)
-    double appStop = -1.0;    // s, fim do trafego; negativo = simTime - 10
-    double arpDeadTimeout = 1.0; // s, bloqueio do ARP apos falha (padrao do ns-3: 100)
-    double lineSpacing = 0.0; // m; > 0 ativa o modo de validacao (nos parados em linha)
-    std::string csvFile;      // CSV de saida (uma linha por fluxo)
+    double areaSide = 500.0;  // m, área de 500 x 500
+    double pause = 0.0;       // s, pausa do random waypoint
+    uint32_t pktSize = 1024;  // bytes por pacote
+    double packetRate = 20.0; // pacotes por segundo em cada fluxo
+    double txPower = 4.0;     // dbm, dá uns 197 m de alcance
+    double appStart = 20.0;   // s, antes disso é só aquecimento
+    double appStop = -1.0;    // s, negativo vira simTime - 10
+    double arpDeadTimeout = 1.0; // s, o padrão do ns-3 é 100
+    double lineSpacing = 0.0; // m, se for > 0 liga o modo de teste com nós parados em linha
+    std::string csvFile;      // csv de saída, uma linha por fluxo
     std::string mobilityTraceFile;
     std::string flowmonXmlFile;
     bool quiet = false;
 
+    // cada addvalue vira uma opção --nome=valor na linha de comando.
     CommandLine cmd(__FILE__);
     cmd.AddValue("protocol", "Protocolo de roteamento: AODV, OLSR ou DSDV", protocol);
     cmd.AddValue("speed", "Velocidade dos nos (m/s)", speed);
@@ -219,6 +217,7 @@ main(int argc, char* argv[])
     }
     const bool lineMode = lineSpacing > 0.0;
 
+    // se algum parâmetro não fizer sentido, para tudo com uma mensagem de erro.
     NS_ABORT_MSG_IF(protocol != "AODV" && protocol != "OLSR" && protocol != "DSDV",
                     "Protocolo invalido: " << protocol << " (use AODV, OLSR ou DSDV)");
     NS_ABORT_MSG_IF(nNodes < 2, "Sao necessarios pelo menos 2 nos");
@@ -230,40 +229,35 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(speed <= 0.0 && !lineMode, "A velocidade deve ser positiva");
     NS_ABORT_MSG_IF(pktSize < 12, "pktSize minimo e 12 bytes (cabecalho do UdpClient)");
 
-    // Duracao util: e a mesma para todos os fluxos, protocolos e repeticoes.
+    // tempo útil de tráfego (90 s), igual pra todo mundo.
     const double trafficDuration = appStop - appStart;
     const Time packetInterval = Seconds(1.0 / packetRate);
 
-    // Ajuste do ARP (justificativa completa no README). No padrao do ns-3, um vizinho que
-    // nao responde aos pedidos ARP fica marcado como morto por 100 s e todo pacote enviado
-    // a ele e descartado em silencio, sem avisar o protocolo de roteamento. Em 120 s de
-    // simulacao com nos moveis isso vira um "buraco negro" que dura quase a execucao toda
-    // e nao tem relacao com os protocolos avaliados. Com 1 s, a resolucao e tentada de novo.
+    // no padrão, o arp bloqueia por 100 s um vizinho que não respondeu e joga fora
+    // tudo que vai pra ele. com nó andando isso vira um buraco negro, então a gente usa 1 s.
     Config::SetDefault("ns3::ArpCache::DeadTimeout", TimeValue(Seconds(arpDeadTimeout)));
 
-    // Seed mestre fixa e run variando: repeticoes independentes e reprodutiveis.
+    // seed fixa e run mudando: cada repetição é diferente, mas dá pra reproduzir igualzinho.
     RngSeedManager::SetSeed(seed);
     RngSeedManager::SetRun(run);
 
     // ------------------------------------------------------------------
-    // 2. Nos
+    // 2. nós
     // ------------------------------------------------------------------
     NodeContainer nodes;
     nodes.Create(nNodes);
 
     // ------------------------------------------------------------------
-    // 3. Mobilidade
+    // 3. mobilidade
     // ------------------------------------------------------------------
-    // Os streams aleatorios da mobilidade sao fixados explicitamente (indices 0, 1, 2...).
-    // Sem isso o ns-3 distribui streams pela ordem de criacao dos objetos, que muda de
-    // um protocolo para outro. Com os streams fixos, a mesma combinacao de seed, run,
-    // velocidade e numero de nos produz exatamente as mesmas trajetorias para AODV,
-    // OLSR e DSDV, que e a condicao para a comparacao entre protocolos ser justa.
+    // a gente fixa os sorteios da mobilidade com assignstreams. assim, no mesmo run,
+    // aodv, olsr e dsdv veem exatamente o mesmo movimento, e a comparação fica justa.
     MobilityHelper mobility;
     int64_t stream = 0;
 
     if (lineMode)
     {
+        // modo de teste: nós parados em linha.
         Ptr<ListPositionAllocator> line = CreateObject<ListPositionAllocator>();
         for (uint32_t i = 0; i < nNodes; ++i)
         {
@@ -275,6 +269,7 @@ main(int argc, char* argv[])
     }
     else
     {
+        // sorteia x e y entre 0 e 500 m.
         std::ostringstream coord;
         coord << "ns3::UniformRandomVariable[Min=0.0|Max=" << areaSide << "]";
         ObjectFactory pos;
@@ -284,12 +279,13 @@ main(int argc, char* argv[])
         Ptr<PositionAllocator> positionAlloc = pos.Create()->GetObject<PositionAllocator>();
         stream += positionAlloc->AssignStreams(stream);
 
+        // velocidade e pausa fixas, sem sorteio.
         std::ostringstream speedVar;
         speedVar << "ns3::ConstantRandomVariable[Constant=" << speed << "]";
         std::ostringstream pauseVar;
         pauseVar << "ns3::ConstantRandomVariable[Constant=" << pause << "]";
 
-        // O mesmo alocador sorteia a posicao inicial e os destinos (waypoints).
+        // random waypoint: sorteia um ponto, anda até lá, pausa e repete.
         mobility.SetPositionAllocator(positionAlloc);
         mobility.SetMobilityModel("ns3::RandomWaypointMobilityModel",
                                   "Speed",
@@ -303,11 +299,9 @@ main(int argc, char* argv[])
     }
 
     // ------------------------------------------------------------------
-    // 4. Wi-Fi IEEE 802.11b em modo Ad Hoc
+    // 4. wi-fi 802.11b em modo ad hoc
     // ------------------------------------------------------------------
-    // Dados, controle e broadcast usam a mesma taxa (11 Mbps). Assim o alcance das
-    // mensagens de roteamento (broadcast) e igual ao alcance dos dados (unicast), e
-    // nenhum protocolo "enxerga" vizinhos que depois nao consegue usar.
+    // tudo a 11 mbps, inclusive o broadcast. assim o controle alcança o mesmo que os dados.
     const std::string phyMode = "DsssRate11Mbps";
     Config::SetDefault("ns3::WifiRemoteStationManager::NonUnicastMode", StringValue(phyMode));
 
@@ -319,9 +313,9 @@ main(int argc, char* argv[])
                                  "ControlMode",
                                  StringValue(phyMode));
 
+    // canal com propagação de espaço livre (friis) em 2,412 ghz.
     YansWifiChannelHelper channel;
     channel.SetPropagationDelay("ns3::ConstantSpeedPropagationDelayModel");
-    // Espaco livre (Friis) na frequencia do canal 1 de 2,4 GHz.
     channel.AddPropagationLoss("ns3::FriisPropagationLossModel", "Frequency", DoubleValue(2.412e9));
 
     YansWifiPhyHelper phy;
@@ -329,16 +323,17 @@ main(int argc, char* argv[])
     phy.Set("TxPowerStart", DoubleValue(txPower));
     phy.Set("TxPowerEnd", DoubleValue(txPower));
 
+    // ad hoc: sem access point, cada nó fala direto com o vizinho.
     WifiMacHelper mac;
     mac.SetType("ns3::AdhocWifiMac");
     NetDeviceContainer devices = wifi.Install(phy, mac, nodes);
 
     // ------------------------------------------------------------------
-    // 5. Pilha IP e protocolo de roteamento
+    // 5. pilha ip e protocolo de roteamento
     // ------------------------------------------------------------------
-    // Os tres protocolos usam os parametros padrao do ns-3.
+    // instala o protocolo escolhido, com a configuração padrão do ns-3.
     InternetStackHelper internet;
-    uint16_t controlPort = 0; // porta UDP das mensagens de controle do protocolo
+    uint16_t controlPort = 0; // porta das mensagens de controle de cada protocolo
     if (protocol == "AODV")
     {
         AodvHelper aodv;
@@ -351,7 +346,7 @@ main(int argc, char* argv[])
         internet.SetRoutingHelper(olsr);
         controlPort = 698;
     }
-    else // DSDV
+    else // dsdv
     {
         DsdvHelper dsdv;
         internet.SetRoutingHelper(dsdv);
@@ -359,30 +354,29 @@ main(int argc, char* argv[])
     }
     internet.Install(nodes);
 
+    // endereços de 10.1.1.1 até 10.1.1.20.
     Ipv4AddressHelper address;
     address.SetBase("10.1.1.0", "255.255.255.0");
     Ipv4InterfaceContainer interfaces = address.Assign(devices);
 
-    // Custo de controle: conta as mensagens do protocolo de roteamento em todos os nos.
+    // liga o contador de controle em todos os nós.
     Config::ConnectWithoutContext("/NodeList/*/$ns3::Ipv4L3Protocol/Tx",
                                   MakeBoundCallback(&Ipv4TxTrace, controlPort));
 
-    // Confirma qual protocolo foi de fato instalado (vai para o terminal e para o CSV).
+    // guarda o nome do protocolo que foi instalado de verdade, pra ir no csv.
     const std::string routingTypeId =
         nodes.Get(0)->GetObject<Ipv4>()->GetRoutingProtocol()->GetInstanceTypeId().GetName();
 
     // ------------------------------------------------------------------
-    // 6. Trafego UDP de taxa constante
+    // 6. tráfego udp
     // ------------------------------------------------------------------
-    // Fluxo i: no i -> no (N - 1 - i). Origens e destinos nao se repetem e sao os
-    // mesmos para todos os protocolos. No modo de validacao em linha, todos os fluxos
-    // vao de uma ponta a outra (no 0 -> no N - 1).
+    // fluxo i: nó i pro nó n - 1 - i (0->19, 1->18, 2->17, 3->16).
+    // no modo de teste, todos vão de uma ponta à outra da linha.
     std::vector<FlowResult> results(nFlows);
     g_appTxPackets.assign(nFlows, 0);
 
-    // Cada fluxo comeca com um atraso sorteado entre 0 e 1 s, para as fontes nao
-    // transmitirem em fase. O stream e fixo: os atrasos sao os mesmos para os tres
-    // protocolos. A duracao do trafego e identica em todos os fluxos.
+    // cada fluxo começa com um atraso sorteado de 0 a 1 s, pra não mandarem todos juntos.
+    // o sorteio também é fixo, então é igual nos três protocolos.
     Ptr<UniformRandomVariable> startOffset = CreateObject<UniformRandomVariable>();
     startOffset->SetStream(stream++);
 
@@ -397,11 +391,13 @@ main(int argc, char* argv[])
 
         const Time offset = Seconds(startOffset->GetValue(0.0, 1.0));
 
+        // servidor no destino, recebendo do começo ao fim.
         UdpServerHelper server(port);
         ApplicationContainer serverApp = server.Install(nodes.Get(dst));
         serverApp.Start(Seconds(0.0));
         serverApp.Stop(Seconds(simTime));
 
+        // cliente na origem: 1024 bytes a cada 0,05 s, sem limite de pacotes.
         UdpClientHelper client(interfaces.GetAddress(dst), port);
         client.SetAttribute("MaxPackets", UintegerValue(0)); // 0 = sem limite
         client.SetAttribute("Interval", TimeValue(packetInterval));
@@ -413,13 +409,15 @@ main(int argc, char* argv[])
     }
 
     // ------------------------------------------------------------------
-    // 7. FlowMonitor
+    // 7. flowmonitor
     // ------------------------------------------------------------------
+    // o flowmonitor acompanha cada fluxo: enviados, recebidos, atraso e jitter.
     FlowMonitorHelper flowmonHelper;
-    // Histograma de atraso com bins de 0,1 ms, para calcular mediana e percentil 95.
+    // histograma do atraso com faixas de 0,1 ms, pra tirar mediana e p95.
     flowmonHelper.SetMonitorAttribute("DelayBinWidth", DoubleValue(DELAY_BIN_WIDTH));
     Ptr<FlowMonitor> monitor = flowmonHelper.InstallAll();
 
+    // log das posições, só se pedir.
     if (!mobilityTraceFile.empty())
     {
         AsciiTraceHelper ascii;
@@ -429,8 +427,9 @@ main(int argc, char* argv[])
     }
 
     // ------------------------------------------------------------------
-    // 8. Execucao e coleta
+    // 8. roda e coleta
     // ------------------------------------------------------------------
+    // aqui a simulação acontece de fato.
     Simulator::Stop(Seconds(simTime));
     Simulator::Run();
 
@@ -441,8 +440,7 @@ main(int argc, char* argv[])
     for (const auto& [flowId, st] : monitor->GetFlowStats())
     {
         const Ipv4FlowClassifier::FiveTuple t = classifier->FindFlow(flowId);
-        // Somente os fluxos de dados interessam aqui. O FlowMonitor tambem registra as
-        // mensagens unicast do roteamento (RREP do AODV, por exemplo), que sao descartadas.
+        // só interessam os fluxos de dados. o resto (tipo o rrep do aodv) a gente pula.
         if (t.protocol != UdpL4Protocol::PROT_NUMBER)
         {
             continue;
@@ -451,6 +449,7 @@ main(int argc, char* argv[])
         {
             continue;
         }
+        // pela porta a gente sabe qual é o fluxo, e soma tudo na ficha dele.
         FlowResult& r = results[t.destinationPort - DATA_PORT_BASE];
         r.ipTxPackets += st.txPackets;
         r.rxPackets += st.rxPackets;
@@ -481,15 +480,12 @@ main(int argc, char* argv[])
         monitor->SerializeToXmlFile(flowmonXmlFile, false, false);
     }
 
-    // Metricas por fluxo.
-    //   throughput = rxBytes * 8 / duracao util, com duracao util = appStop - appStart.
-    //                rxBytes vem do FlowMonitor e inclui os cabecalhos IP e UDP (28 bytes).
-    //   PDR        = rxPackets / pacotes gerados pela aplicacao * 100.
-    //                O denominador e contado na aplicacao porque o OLSR recusa o envio no
-    //                socket quando nao ha rota: esses pacotes nunca chegam a camada IP e o
-    //                FlowMonitor nao os contaria como transmitidos, o que inflaria o PDR.
-    //   delay      = delaySum / rxPackets.
-    //   jitter     = jitterSum / (rxPackets - 1).
+    // as fórmulas de cada fluxo:
+    //   vazão  = bytes recebidos * 8 / 90 s (os bytes já incluem os 28 de cabeçalho ip e udp).
+    //   pdr    = recebidos / gerados pela aplicação * 100. o denominador vem da aplicação
+    //            porque o olsr descarta na origem quando não tem rota, e o flowmonitor nem vê.
+    //   atraso = soma dos atrasos / recebidos.
+    //   jitter = soma das variações / (recebidos - 1).
     const double nan = std::numeric_limits<double>::quiet_NaN();
     std::ostringstream rows;
     rows << std::fixed << std::setprecision(6);
@@ -501,7 +497,7 @@ main(int argc, char* argv[])
     double totalJitter = 0.0;
     uint64_t totalJitterSamples = 0;
 
-    // Histograma da execucao inteira (todos os fluxos de dados juntos).
+    // junta o histograma de todos os fluxos pra ter a mediana e o p95 da rede toda.
     std::map<uint64_t, uint64_t> runBins;
     for (const auto& r : results)
     {
@@ -520,6 +516,7 @@ main(int argc, char* argv[])
                   << " run=" << run << "\n";
     }
 
+    // calcula as métricas de cada fluxo e monta a linha do csv.
     for (uint32_t i = 0; i < nFlows; ++i)
     {
         FlowResult& r = results[i];
@@ -530,6 +527,7 @@ main(int argc, char* argv[])
         const double pdrPct = r.appTxPackets > 0 ? 100.0 * r.rxPackets / r.appTxPackets : nan;
         const double delayMs = r.rxPackets > 0 ? 1e3 * r.delaySumS / r.rxPackets : nan;
         const double jitterMs = r.rxPackets > 1 ? 1e3 * r.jitterSumS / (r.rxPackets - 1) : nan;
+        // saltos: no aodv e no dsdv fica um pouco inflado (ver limitações no readme).
         const double avgHops =
             r.rxPackets > 0 ? 1.0 + static_cast<double>(r.timesForwarded) / r.rxPackets : nan;
         const double delayP50Ms = DelayPercentileMs(r.delayBins, 0.50);
@@ -564,6 +562,7 @@ main(int argc, char* argv[])
         }
     }
 
+    // grava o csv: cabeçalho e uma linha por fluxo.
     if (!csvFile.empty())
     {
         std::ofstream out(csvFile);
@@ -577,6 +576,7 @@ main(int argc, char* argv[])
         out << rows.str();
     }
 
+    // resumo da rede toda no terminal.
     if (!quiet)
     {
         std::cout << std::fixed << std::setprecision(2);
